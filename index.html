@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
+<!-- saved from url=(0038)https://ap150125.github.io/pick-place/ -->
+<html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="icon" type="image/png" href="https://ap150125.github.io/pick-place/favicon.png">
 <title>Pick &amp; Place Robot</title>
 <style>
   :root{
@@ -133,7 +133,9 @@
     color:var(--text);
     user-select:none;
     transition:background .12s, border-color .12s;
-    touch-action: manipulation;
+    touch-action: none;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
   }
   .dbtn:hover:not(:disabled){background:#ececf1;}
   .dbtn:active:not(:disabled){background:#e2e2e9;}
@@ -223,7 +225,7 @@
   <div class="header-row">
     <h1>Pick &amp; Place Robot</h1>
     <button class="conn-btn" id="connectBtn">
-      <span class="dot" id="dot"></span>
+      <span class="dot " id="dot"></span>
       <span id="connectLabel">Connect</span>
     </button>
   </div>
@@ -237,11 +239,11 @@
   <div class="card">
     <h2>Movement</h2>
     <div class="dpad">
-      <button class="dbtn up" data-cmd="UP" disabled>&#9650;</button>
-      <button class="dbtn left" data-cmd="LEFT" disabled>&#9664;</button>
-      <button class="dbtn stop" data-cmd="STOP" disabled>STOP</button>
-      <button class="dbtn right" data-cmd="RIGHT" disabled>&#9654;</button>
-      <button class="dbtn down" data-cmd="DOWN" disabled>&#9660;</button>
+      <button class="dbtn up" data-cmd="UP" disabled="">▲</button>
+      <button class="dbtn left" data-cmd="LEFT" disabled="">◀</button>
+      <button class="dbtn stop" data-cmd="STOP" disabled="">STOP</button>
+      <button class="dbtn right" data-cmd="RIGHT" disabled="">▶</button>
+      <button class="dbtn down" data-cmd="DOWN" disabled="">▼</button>
     </div>
   </div>
 
@@ -251,16 +253,16 @@
       <div class="slider-block">
         <div class="slider-label">
           <span>Rotation</span>
-          <span class="val" id="rotVal">90&deg;</span>
+          <span class="val" id="rotVal">131°</span>
         </div>
-        <input type="range" id="rotSlider" min="0" max="270" value="90" disabled>
+        <input type="range" id="rotSlider" min="0" max="270" value="131" disabled="" style="--fill: 48.5%;">
       </div>
       <div class="slider-block">
         <div class="slider-label">
           <span>Lift</span>
-          <span class="val" id="liftVal">0&deg;</span>
+          <span class="val" id="liftVal">0°</span>
         </div>
-        <input type="range" id="liftSlider" min="0" max="90" value="0" disabled>
+        <input type="range" id="liftSlider" min="0" max="90" value="0" disabled="" style="--fill: 0%;">
       </div>
     </div>
 
@@ -269,15 +271,15 @@
       <div class="slider-block">
         <div class="slider-label">
           <span>Grip</span>
-          <span class="val" id="gripVal">0&deg;</span>
+          <span class="val" id="gripVal">0°</span>
         </div>
         <!-- Updated to range 0° - 180° -->
-        <input type="range" id="gripSlider" min="0" max="180" value="0" disabled>
+        <input type="range" id="gripSlider" min="0" max="180" value="0" disabled="" style="--fill: 0%;">
       </div>
       
       <div class="color-divider"></div>
 
-      <button class="action-btn color" id="getColorBtn" disabled>&#127912; Color Sort</button>
+      <button class="action-btn color" id="getColorBtn" disabled="">🎨 Color Sort</button>
       <div class="grip-state" style="margin-bottom:0;">Detected Color: <span id="colorVal" style="color:var(--text);font-weight:500;">None</span></div>
     </div>
   </div>
@@ -300,6 +302,8 @@
   let device = null;
   let characteristic = null;
   let testMode = false;
+  let sorting = false;
+  let writeQueue = Promise.resolve();
 
   const testModeToggle = $('testModeToggle');
   testModeToggle.addEventListener('change', () => {
@@ -315,12 +319,11 @@
   }
 
   function setControlsEnabled(enabled){
-    dpadBtns.forEach(b => b.disabled = !enabled);
-    rotSlider.disabled = !enabled;
-    liftSlider.disabled = !enabled;
-    gripSlider.disabled = !enabled;
-    getColorBtn.disabled = !enabled;
-    connectLabel.textContent = enabled ? 'Disconnect' : 'Connect';
+    // While sorting, only STOP stays active
+    dpadBtns.forEach(b => b.disabled = !enabled || (sorting && b.dataset.cmd !== 'STOP'));
+    [rotSlider, liftSlider, gripSlider, getColorBtn].forEach(el => el.disabled = !enabled || sorting);
+    const connected = !!(device && device.gatt && device.gatt.connected);
+    connectLabel.textContent = connected ? 'Disconnect' : 'Connect';
   }
 
   function isLinkActive(){
@@ -350,16 +353,23 @@
         characteristic.addEventListener('characteristicvaluechanged', onNotify);
       }
 
+      testMode = testModeToggle.checked = false;
+      sorting = false;
       setStatus('connected', 'Connected to ' + (device.name || 'robot'));
       setControlsEnabled(true);
     } catch(err){
+      disconnect();
+      characteristic = null;
+      setControlsEnabled(testMode);
       setStatus('', err.message, true);
     }
   }
 
   function onDisconnected(){
+    sorting = false;
+    if (colorVal.textContent === 'Sorting…') colorVal.textContent = 'None';
     setStatus('', 'Disconnected from device');
-    setControlsEnabled(false);
+    setControlsEnabled(testMode);
     characteristic = null;
   }
 
@@ -370,27 +380,44 @@
   function onNotify(event){
     const text = new TextDecoder().decode(event.target.value).trim();
     if (text.startsWith('COLOR:')) {
-      colorVal.textContent = text.replace('COLOR:', '');
+      colorVal.textContent = text.slice(6);
+    } else if (text.startsWith('POS:')) {
+      const [rot, lift, grip] = text.slice(4).split(',');
+      setSlider(rotSlider, rot);
+      setSlider(liftSlider, lift);
+      setSlider(gripSlider, grip);
+      if (sorting){
+        sorting = false;
+        if (colorVal.textContent === 'Sorting…') colorVal.textContent = 'Stopped';
+        setControlsEnabled(isLinkActive());
+      }
     }
   }
 
-  async function sendCommand(cmd){
+  // Bluetooth allows one write at a time, so queue them
+  function sendCommand(cmd){
     if (testMode){
       console.log('[TEST MODE] Sent:', cmd);
       setStatus('connecting', 'Test mode — sent: ' + cmd);
-      return;
+      return Promise.resolve(true);
     }
-    if (!characteristic) return;
-    try{
-      const data = new TextEncoder().encode(cmd);
-      if (characteristic.properties.writeWithoutResponse){
-        await characteristic.writeValueWithoutResponse(data);
-      } else {
-        await characteristic.writeValue(data);
+    const result = writeQueue.then(async () => {
+      if (!characteristic) return false;
+      try{
+        const data = new TextEncoder().encode(cmd);
+        if (characteristic.properties.writeWithoutResponse){
+          await characteristic.writeValueWithoutResponse(data);
+        } else {
+          await characteristic.writeValue(data);
+        }
+        return true;
+      } catch(err){
+        setStatus('connected', 'Send failed: ' + err.message, true);
+        return false;
       }
-    } catch(err){
-      setStatus('connected', 'Send failed: ' + err.message, true);
-    }
+    });
+    writeQueue = result;
+    return result;
   }
 
   $('connectBtn').addEventListener('click', () => {
@@ -398,9 +425,47 @@
     else connect();
   });
 
+  // Hold to drive, release to stop
+  let driving = null;
+
+  function startDrive(cmd){
+    if (driving || sorting) return;
+    driving = cmd;
+    sendCommand(cmd);
+  }
+
+  function stopDrive(){
+    if (!driving) return;
+    driving = null;
+    sendCommand('STOP');
+  }
+
   dpadBtns.forEach(btn => {
-    btn.addEventListener('click', () => sendCommand(btn.dataset.cmd));
+    const cmd = btn.dataset.cmd;
+    if (cmd === 'STOP'){
+      btn.addEventListener('click', () => { driving = null; sendCommand('STOP'); });
+      return;
+    }
+    btn.addEventListener('pointerdown', e => {
+      btn.setPointerCapture(e.pointerId);
+      startDrive(cmd);
+    });
+    ['pointerup', 'pointercancel', 'lostpointercapture', 'blur'].forEach(
+      type => btn.addEventListener(type, stopDrive));
+    btn.addEventListener('keydown', e => {
+      if (e.key === ' ' || e.key === 'Enter'){ e.preventDefault(); if (!e.repeat) startDrive(cmd); }
+    });
+    btn.addEventListener('keyup', stopDrive);
+    btn.addEventListener('contextmenu', e => e.preventDefault());
   });
+
+  window.addEventListener('blur', stopDrive);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopDrive(); });
+
+  function setSlider(slider, value){
+    slider.value = value;
+    slider.dispatchEvent(new Event('input'));
+  }
 
   function bindSlider(slider, label, prefix, suffix){
     const updateFill = () => {
@@ -419,11 +484,24 @@
   bindSlider(liftSlider, liftVal, 'LIFT', '\u00b0');
   bindSlider(gripSlider, gripVal, 'GRIP', '\u00b0');
 
-  getColorBtn.addEventListener('click', () => {
+  getColorBtn.addEventListener('click', async () => {
+    if (testMode){
+      sendCommand('GetColor');
+      colorVal.textContent = 'Test mode';
+      return;
+    }
+    stopDrive();
+    sorting = true;
     colorVal.textContent = 'Sorting…';
-    sendCommand('GetColor');
+    setControlsEnabled(true);
+    if (!await sendCommand('GetColor')){
+      sorting = false;
+      colorVal.textContent = 'None';
+      setControlsEnabled(isLinkActive());
+    }
   });
 })();
 </script>
-</body>
-</html>
+
+
+</body></html>
